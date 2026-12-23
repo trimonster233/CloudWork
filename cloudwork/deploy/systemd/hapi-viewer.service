@@ -1,0 +1,16 @@
+[Unit]
+Description=CloudWork Report & File Viewer Hub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/cloudwork/viewer
+EnvironmentFile=/opt/cloudwork/viewer/viewer.env
+ExecStart=/usr/bin/node /opt/cloudwork/viewer/server.mjs
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

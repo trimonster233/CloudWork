@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""
+Transparent Antigravity (`agy`) ACP app-data-dir router for HAPI.
+
+When resuming or forking a session created by the VS Code / IDE Antigravity
+extension (`app_data_dir="antigravity"`) alongside CLI sessions
+(`app_data_dir="antigravity-cli"`), `agy acp` rejects loading IDE sessions
+unless launched with `--app-data-dir antigravity`.
+
+This shim sits ahead of `agy` on HAPI Runner's PATH:
+- Non-ACP commands: exec real `agy` directly.
+- ACP commands without explicit `--app-data-dir`:
+  Inspects the first `session/(resume|load|fork)` sessionId against local
+  ~/.gemini/{antigravity-cli,antigravity} storage and hot-swaps the child to
+  `--app-data-dir <dir>`, replaying `initialize` before entering raw passthrough.
+
+Set CLOUDWORK_REAL_AGY=/path/to/agy if `agy` is not also later on PATH.
+"""
+import json
+import os
+import signal
+import sqlite3
+import subprocess
+import sys
+import threading
+
+GEMINI_ROOT = os.path.expanduser("~/.gemini")
+SUMMARY_DBS = [
+    os.path.join(GEMINI_ROOT, "antigravity", "conversation_summaries.db"),
+    os.path.join(GEMINI_ROOT, "antigravity-cli", "conversation_summaries.db"),
+]
+
+
+def resolve_real_agy() -> str:
+    explicit = os.environ.get("CLOUDWORK_REAL_AGY", "").strip()
+    if explicit and os.path.isfile(explicit) and os.access(explicit, os.X_OK):
+        return explicit
+    self_real = os.path.realpath(__file__)
+    for directory in os.environ.get("PATH", "").split(os.pathsep):
+        if not directory:
+            continue
+        candidate = os.path.join(directory, "agy")
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            if os.path.realpath(candidate) != self_real:
+                return candidate
+    raise FileNotFoundError("Could not locate real `agy` binary; set CLOUDWORK_REAL_AGY")
+
+
+def lookup_app_data_dir(session_id: str):
+    if not session_id:
+        return None
+    # Filesystem check first: newly forked sessions exist on disk immediately
+    # before conversation_summaries.db is indexed.
+    for app_dir in ("antigravity-cli", "antigravity"):
+        base = os.path.join(GEMINI_ROOT, app_dir)
+        if (
+            os.path.exists(os.path.join(base, "conversations", f"{session_id}.db"))
+            or os.path.exists(os.path.join(base, "conversations", f"{session_id}.pb"))
+            or os.path.isdir(os.path.join(base, "brain", session_id))
+        ):
+            return app_dir
+    for db_path in SUMMARY_DBS:
+        if not os.path.exists(db_path):
+            continue
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)
+            row = conn.execute(
+                "SELECT app_data_dir FROM conversation_summaries WHERE conversation_id = ? LIMIT 1",
+                (session_id,),
+            ).fetchone()
+            conn.close()
+            if row and row[0]:
+                return row[0]
+        except Exception:
+            continue
+    return None
+
+
+def main():
+    real_agy = resolve_real_agy()
+    args = sys.argv[1:]
+    is_acp = len(args) >= 1 and args[0] == "acp"
+    has_explicit_dir = any(
+        a in ("--app-data-dir", "--app_data_dir")
+        or a.startswith("--app-data-dir=")
+        or a.startswith("--app_data_dir=")
+        for a in args
+    )
+    if not is_acp or has_explicit_dir:
+        os.execv(real_agy, [real_agy] + args)
+
+    stdin_buf = sys.stdin.buffer
+    stdout_buf = sys.stdout.buffer
+    stderr_buf = sys.stderr.buffer
+
+    def spawn_child(extra_args):
+        return subprocess.Popen(
+            [real_agy] + args + extra_args,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=stderr_buf,
+            bufsize=0,
+        )
+
+    child = spawn_child([])
+
+    def forward_sig(signum, _frame):
+        try:
+            child.send_signal(signum)
+        except Exception:
+            pass
+
+    signal.signal(signal.SIGINT, forward_sig)
+    signal.signal(signal.SIGTERM, forward_sig)
+
+    init_line = None
+    init_id = None
+    pre_session_notifs = []
+
+    def read_child_until_id(proc, target_id, forward_to_stdout: bool):
+        while True:
+            raw = proc.stdout.readline()
+            if not raw:
+                return False
+            if forward_to_stdout:
+                stdout_buf.write(raw)
+                stdout_buf.flush()
+            try:
+                msg = json.loads(raw.decode("utf-8", errors="replace"))
+            except Exception:
+                continue
+            if msg.get("id") == target_id and ("result" in msg or "error" in msg):
+                return True
+
+    while True:
+        raw = stdin_buf.readline()
+        if not raw:
+            try:
+                child.stdin.close()
+            except Exception:
+                pass
+            sys.exit(child.wait())
+
+        try:
+            msg = json.loads(raw.decode("utf-8", errors="replace"))
+        except Exception:
+            child.stdin.write(raw)
+            child.stdin.flush()
+            break
+
+        method = msg.get("method")
+        msg_id = msg.get("id")
+
+        if method == "initialize" and init_line is None:
+            init_line = raw
+            init_id = msg_id
+            child.stdin.write(raw)
+            child.stdin.flush()
+            read_child_until_id(child, init_id, forward_to_stdout=True)
+            continue
+
+        if method in ("session/resume", "session/load", "session/fork"):
+            sid = (msg.get("params") or {}).get("sessionId", "")
+            target_dir = lookup_app_data_dir(sid)
+            if target_dir and target_dir != "antigravity-cli":
+                try:
+                    child.stdin.close()
+                except Exception:
+                    pass
+                try:
+                    child.terminate()
+                    child.wait(timeout=3)
+                except Exception:
+                    try:
+                        child.kill()
+                        child.wait(timeout=2)
+                    except Exception:
+                        pass
+
+                child = spawn_child(["--app-data-dir", target_dir])
+                if init_line is not None:
+                    child.stdin.write(init_line)
+                    child.stdin.flush()
+                    read_child_until_id(child, init_id, forward_to_stdout=False)
+                for notif in pre_session_notifs:
+                    child.stdin.write(notif)
+                    child.stdin.flush()
+            child.stdin.write(raw)
+            child.stdin.flush()
+            break
+
+        if method == "session/new":
+            child.stdin.write(raw)
+            child.stdin.flush()
+            break
+
+        child.stdin.write(raw)
+        child.stdin.flush()
+        if msg_id is None:
+            pre_session_notifs.append(raw)
+        else:
+            read_child_until_id(child, msg_id, forward_to_stdout=True)
+
+    def read_some(stream):
+        return stream.read1(4096) if hasattr(stream, "read1") else stream.read(4096)
+
+    def pump_stdin():
+        try:
+            while True:
+                chunk = read_some(stdin_buf)
+                if not chunk:
+                    break
+                child.stdin.write(chunk)
+                child.stdin.flush()
+        except Exception:
+            pass
+        finally:
+            try:
+                child.stdin.close()
+            except Exception:
+                pass
+
+    t = threading.Thread(target=pump_stdin, daemon=True)
+    t.start()
+
+    try:
+        while True:
+            chunk = read_some(child.stdout)
+            if not chunk:
+                break
+            stdout_buf.write(chunk)
+            stdout_buf.flush()
+    except Exception:
+        pass
+
+    sys.exit(child.wait())
+
+
+if __name__ == "__main__":
+    main()

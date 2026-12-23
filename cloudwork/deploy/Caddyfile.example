@@ -1,0 +1,25 @@
+# Caddyfile example for self-hosted CloudWork (HTTPS recommended)
+# Replace `cloudwork.example.com` with your own domain for automatic TLS,
+# or use `:80` / `:3006` for local/LAN-only deployments.
+
+cloudwork.example.com {
+    redir /view /view/ 308
+
+    handle /view/* {
+        reverse_proxy 127.0.0.1:18085 {
+            flush_interval -1
+        }
+    }
+
+    handle /portal/* {
+        uri strip_prefix /portal
+        root * /var/www/cloudwork-portal
+        file_server
+    }
+
+    handle {
+        reverse_proxy 127.0.0.1:13006 {
+            flush_interval -1
+        }
+    }
+}

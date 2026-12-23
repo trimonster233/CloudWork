@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CloudWork Portal</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0f14;
+      --card: #141a22;
+      --card-hover: #19212c;
+      --border: #26303d;
+      --accent: #4c9aff;
+      --text: #e6edf3;
+      --muted: #8b949e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", sans-serif;
+      background: radial-gradient(circle at top, #131c2b 0%, var(--bg) 60%);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 16px;
+    }
+    .container { width: min(880px, 100%); }
+    header { margin-bottom: 28px; }
+    h1 { margin: 0 0 6px; font-size: 24px; font-weight: 600; }
+    .sub { margin: 0; font-size: 14px; color: var(--muted); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 24px;
+      text-decoration: none;
+      color: inherit;
+      cursor: pointer;
+      transition: border-color .15s, background .15s, transform .15s;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card:hover { border-color: var(--accent); background: var(--card-hover); transform: translateY(-2px); }
+    .badge {
+      align-self: flex-start;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(76, 154, 255, 0.14);
+      color: var(--accent);
+    }
+    .card-title { font-size: 19px; font-weight: 600; margin: 2px 0 0; }
+    .card-desc { font-size: 13px; color: var(--muted); line-height: 1.55; margin: 0; }
+    .card-foot { margin-top: auto; padding-top: 10px; font-size: 13px; color: var(--accent); font-weight: 500; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>CloudWork</h1>
+      <p class="sub" id="portal-sub">多机 AI Agent 协同与实验结果中心</p>
+    </header>
+
+    <div class="grid" id="card-grid">
+      <a class="card" id="link-chat" href="/">
+        <span class="badge">多端同步会话</span>
+        <div class="card-title">AI 对话工作台（HAPI）</div>
+        <p class="card-desc">统一管理多机 AI Agent 会话：切换 Antigravity / Codex / Claude、原生对话 Fork 与跨 Agent 分支、审批工具调用、查看文件与 Git Diff。</p>
+        <div class="card-foot">进入工作台 →</div>
+      </a>
+
+      <a class="card" id="link-viewer" href="/view/">
+        <span class="badge">HTML / MD / 音视频 / 表格</span>
+        <div class="card-title">实验结果与文件中心</div>
+        <p class="card-desc">集中浏览各节点发布的实验对比报告、音视频自包含 HTML、Markdown 总结、CSV 指标表、PDF 文档与日志归档。</p>
+        <div class="card-foot">打开展示中心 →</div>
+      </a>
+    </div>
+  </div>
+
+  <script>
+    // Customize this block for your own self-hosted deployment.
+    const PORTAL_CONFIG = {
+      chatUrl: "/",
+      viewerUrl: "/view/",
+      // Optional custom links (e.g., TensorBoard, MLflow, internal docs):
+      extraLinks: [
+        // { badge: "监控", title: "TensorBoard", desc: "训练曲线与指标监控", url: "/tensorboard/", foot: "打开监控 →" }
+      ]
+    };
+
+    document.getElementById("portal-sub").textContent = `多机 AI Agent 协同与实验结果中心 · ${location.host}`;
+    document.getElementById("link-chat").href = PORTAL_CONFIG.chatUrl;
+    document.getElementById("link-viewer").href = PORTAL_CONFIG.viewerUrl;
+
+    const grid = document.getElementById("card-grid");
+    for (const item of PORTAL_CONFIG.extraLinks) {
+      const a = document.createElement("a");
+      a.className = "card";
+      a.href = item.url;
+      const badge = document.createElement("span");
+      badge.className = "badge";
+      badge.textContent = item.badge || "扩展服务";
+      const title = document.createElement("div");
+      title.className = "card-title";
+      title.textContent = item.title;
+      const desc = document.createElement("p");
+      desc.className = "card-desc";
+      desc.textContent = item.desc || "";
+      const foot = document.createElement("div");
+      foot.className = "card-foot";
+      foot.textContent = item.foot || "打开 →";
+      a.append(badge, title, desc, foot);
+      grid.appendChild(a);
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+[Unit]
+Description=CloudWork HAPI Hub Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/cloudwork/hapi
+EnvironmentFile=/opt/cloudwork/hapi/hub.env
+ExecStart=/usr/local/bin/hapi hub
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
