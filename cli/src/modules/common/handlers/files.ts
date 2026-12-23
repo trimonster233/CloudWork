@@ -1,11 +1,11 @@
 import { logger } from '@/ui/logger'
-import { readFile, realpath, stat, writeFile } from 'fs/promises'
+import { readFile, stat, writeFile } from 'fs/promises'
 import { createHash } from 'crypto'
-import { isAbsolute, relative, resolve, sep } from 'path'
+import { resolve } from 'path'
 import type { FileReadResponse, GeneratedImageResponse } from '@hapi/protocol/apiTypes'
 import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
 import type { RpcHandlerManager } from '@/api/rpc/RpcHandlerManager'
-import { validatePath } from '../pathSecurity'
+import { resolveRealPathWithinAnyRoot, validatePath, validatePathWithinAnyRoot } from '../pathSecurity'
 import { getGeneratedImage, readBoundedRegularFile } from '../generatedImages'
 import { getErrorMessage, rpcError } from '../rpcResponses'
 
@@ -34,29 +34,34 @@ interface WriteFileResponse {
     error?: string
 }
 
-async function resolveReadablePath(path: string, workingDirectory: string): Promise<string> {
-    const [realWorkingDirectory, realPath] = await Promise.all([
-        realpath(workingDirectory),
-        realpath(path),
-    ])
-    const relativePath = relative(realWorkingDirectory, realPath)
-    if (relativePath === '..' || relativePath.startsWith(`..${sep}`) || isAbsolute(relativePath)) {
+async function resolveReadablePath(
+    path: string,
+    workingDirectory: string,
+    extraRoots: readonly string[] = []
+): Promise<string> {
+    const resolved = await resolveRealPathWithinAnyRoot(path, workingDirectory, extraRoots)
+    if (!resolved) {
         throw new Error('Access denied: resolved path is outside the working directory')
     }
-    return realPath
+    return resolved
 }
 
-export function registerFileHandlers(rpcHandlerManager: RpcHandlerManager, workingDirectory: string): void {
+export function registerFileHandlers(
+    rpcHandlerManager: RpcHandlerManager,
+    workingDirectory: string,
+    getExtraReadOnlyRoots?: () => readonly string[]
+): void {
     rpcHandlerManager.registerHandler<ReadFileRequest, ReadFileResponse>(RPC_METHODS.ReadFile, async (data) => {
         logger.debug('Read file request:', data.path)
 
-        const validation = validatePath(data.path, workingDirectory)
+        const extraRoots = getExtraReadOnlyRoots?.() ?? []
+        const validation = validatePathWithinAnyRoot(data.path, workingDirectory, extraRoots)
         if (!validation.valid) {
             return rpcError(validation.error ?? 'Invalid file path')
         }
 
         try {
-            const resolvedPath = await resolveReadablePath(resolve(workingDirectory, data.path), workingDirectory)
+            const resolvedPath = await resolveReadablePath(resolve(workingDirectory, data.path), workingDirectory, extraRoots)
             const maxBytes = typeof data.maxBytes === 'number' && Number.isFinite(data.maxBytes) && data.maxBytes > 0
                 ? Math.min(Math.floor(data.maxBytes), 10 * 1024 * 1024)
                 : undefined

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+    buildAgyReadableRoots,
     classifyNoSchemeHref,
     expandTildePath,
     isKnownSpaHref,
@@ -229,5 +230,24 @@ describe('classifyNoSchemeHref — fail-closed (#1452)', () => {
             action: 'file',
             path: '/home/ada/coding/hapi/docs/a.md',
         })
+    })
+
+    it('allows Antigravity session brain artifacts via extraReadableRoots while blocking other sessions', () => {
+        const roots = buildAgyReadableRoots(workspace, '11111111-2222-3333-4444-555555555555')
+        expect(
+            classifyNoSchemeHref('/home/ada/.gemini/antigravity-cli/brain/11111111-2222-3333-4444-555555555555/walkthrough.md', {
+                workspacePath: workspace,
+                extraReadableRoots: roots,
+            })
+        ).toEqual({
+            action: 'file',
+            path: '/home/ada/.gemini/antigravity-cli/brain/11111111-2222-3333-4444-555555555555/walkthrough.md',
+        })
+        expect(
+            classifyNoSchemeHref('/home/ada/.gemini/antigravity-cli/brain/other-session-id/walkthrough.md', {
+                workspacePath: workspace,
+                extraReadableRoots: roots,
+            })
+        ).toEqual({ action: 'inert' })
     })
 })

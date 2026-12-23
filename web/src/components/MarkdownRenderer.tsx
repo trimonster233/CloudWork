@@ -32,6 +32,7 @@ interface MarkdownRendererProps {
     sessionId?: string
     filePath?: string
     workspacePath?: string | null
+    extraReadableRoots?: readonly string[]
     fileSearch?: MarkdownFileSearch
 }
 
@@ -90,10 +91,11 @@ function StandaloneMarkdownContent(props: MarkdownRendererProps) {
                 sessionId: props.sessionId,
                 filePath: props.filePath,
                 workspacePath: props.workspacePath ?? null,
+                extraReadableRoots: props.extraReadableRoots,
                 fileSearch: props.fileSearch ?? {},
             }
             : null,
-        [props.sessionId, props.filePath, props.workspacePath, props.fileSearch]
+        [props.sessionId, props.filePath, props.workspacePath, props.extraReadableRoots, props.fileSearch]
     )
 
     return (

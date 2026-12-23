@@ -5,6 +5,7 @@ import {
     getInitialMarkdownPreviewMode,
     isMarkdownFile,
     persistMarkdownPreviewMode,
+    resolveMediaPreview,
 } from './file-markdown-preview'
 
 describe('file-markdown-preview helpers', () => {
@@ -32,5 +33,12 @@ describe('file-markdown-preview helpers', () => {
         persistMarkdownPreviewMode('preview')
         expect(window.localStorage.getItem(MARKDOWN_PREVIEW_MODE_STORAGE_KEY)).toBeNull()
         expect(getInitialMarkdownPreviewMode()).toBe(DEFAULT_MARKDOWN_PREVIEW_MODE)
+    })
+
+    it('detects pdf, audio, and video preview metadata', () => {
+        expect(resolveMediaPreview('paper.pdf')).toEqual({ kind: 'pdf', mimeType: 'application/pdf' })
+        expect(resolveMediaPreview('clip.wav')).toEqual({ kind: 'audio', mimeType: 'audio/wav' })
+        expect(resolveMediaPreview('demo.mp4')).toEqual({ kind: 'video', mimeType: 'video/mp4' })
+        expect(resolveMediaPreview('notes.md')).toBeNull()
     })
 })

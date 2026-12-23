@@ -128,6 +128,7 @@ export type SessionMetadataSummary = {
     machineId?: string
     tools?: string[]
     flavor?: string | null
+    agySessionId?: string
     startingMode?: 'local' | 'remote' | 'pty' | null
     capabilities?: {
         terminal?: boolean

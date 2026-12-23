@@ -23,8 +23,10 @@ import {
     isMarkdownFile,
     persistMarkdownPreviewMode,
     resolveImageMimeType,
+    resolveMediaPreview,
     type MarkdownPreviewMode,
 } from '@/lib/file-markdown-preview'
+import { buildAgyReadableRoots } from '@/lib/markdown-href-policy'
 import { downloadBase64File } from '@/lib/file-download'
 import { useCodeWrap } from '@/hooks/useCodeWrap'
 import { useSession } from '@/hooks/queries/useSession'
@@ -234,9 +236,14 @@ export default function FilePage() {
     const filePath = useMemo(() => decodePath(encodedPath), [encodedPath])
     const fileName = filePath.split('/').pop() || filePath || t('file.page.fallbackName')
     const imageMimeType = useMemo(() => resolveImageMimeType(filePath), [filePath])
+    const mediaPreview = useMemo(() => resolveMediaPreview(filePath), [filePath])
     const markdownFile = useMemo(() => isMarkdownFile(filePath), [filePath])
     const htmlFile = useMemo(() => isHtmlFile(filePath), [filePath])
     const previewableFile = markdownFile || htmlFile
+    const extraReadableRoots = useMemo(
+        () => buildAgyReadableRoots(session?.metadata?.path, session?.metadata?.agySessionId),
+        [session?.metadata?.path, session?.metadata?.agySessionId]
+    )
 
     const diffQuery = useQuery({
         queryKey: queryKeys.gitFileDiff(sessionId, filePath, staged),
@@ -276,12 +283,35 @@ export default function FilePage() {
     const imagePreviewUrl = fileContentResult?.success && fileContentResult.content && imageMimeType
         ? `data:${imageMimeType};base64,${fileContentResult.content}`
         : null
+    const [mediaBlobUrl, setMediaBlobUrl] = useState<string | null>(null)
 
-    const language = useMemo(() => imageMimeType ? undefined : resolveLanguage(filePath), [filePath, imageMimeType])
+    useEffect(() => {
+        if (!fileContentResult?.success || !fileContentResult.content || !mediaPreview || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+            setMediaBlobUrl(null)
+            return
+        }
+        try {
+            const binary = atob(fileContentResult.content)
+            const bytes = new Uint8Array(binary.length)
+            for (let i = 0; i < binary.length; i++) {
+                bytes[i] = binary.charCodeAt(i)
+            }
+            const url = URL.createObjectURL(new Blob([bytes], { type: mediaPreview.mimeType }))
+            setMediaBlobUrl(url)
+            return () => {
+                URL.revokeObjectURL(url)
+            }
+        } catch {
+            setMediaBlobUrl(null)
+            return
+        }
+    }, [fileContentResult?.success, fileContentResult?.content, mediaPreview])
+
+    const language = useMemo(() => (imageMimeType || mediaPreview) ? undefined : resolveLanguage(filePath), [filePath, imageMimeType, mediaPreview])
     const [markdownMode, setMarkdownMode] = useState<MarkdownPreviewMode>(getInitialMarkdownPreviewMode)
     const showMarkdownSource = !previewableFile || markdownMode === 'source'
     const highlighted = useShikiHighlighter(
-        imageMimeType || (previewableFile && !showMarkdownSource) ? '' : decodedContent,
+        imageMimeType || mediaPreview || (previewableFile && !showMarkdownSource) ? '' : decodedContent,
         language
     )
     const contentSizeBytes = useMemo(
@@ -377,7 +407,7 @@ export default function FilePage() {
     }
 
     useEffect(() => {
-        if (imageMimeType) {
+        if (imageMimeType || mediaPreview) {
             setDisplayMode('file')
             return
         }
@@ -388,7 +418,7 @@ export default function FilePage() {
         if (diffFailed) {
             setDisplayMode('file')
         }
-    }, [diffSuccess, diffFailed, diffContent, imageMimeType])
+    }, [diffSuccess, diffFailed, diffContent, imageMimeType, mediaPreview])
 
     const loading = diffQuery.isLoading || fileQuery.isLoading
     const fileError = fileContentResult && !fileContentResult.success
@@ -432,7 +462,7 @@ export default function FilePage() {
                     {canDownload ? (
                         <button
                             type="button"
-                            onClick={() => downloadBase64File(fileName, fileContentResult!.content!, imageMimeType)}
+                            onClick={() => downloadBase64File(fileName, fileContentResult!.content!, imageMimeType ?? mediaPreview?.mimeType ?? null)}
                             className="shrink-0 rounded p-1 text-[var(--app-hint)] hover:bg-[var(--app-subtle-bg)] hover:text-[var(--app-fg)] transition-colors"
                             title={t('file.page.download')}
                         >
@@ -518,6 +548,25 @@ export default function FilePage() {
                                 label={t('file.page.imagePreviewAlt', { name: fileName })}
                                 fileSize={fileContentResult?.size}
                             />
+                        ) : mediaPreview && mediaBlobUrl ? (
+                            mediaPreview.kind === 'pdf' ? (
+                                <iframe
+                                    src={mediaBlobUrl}
+                                    title={fileName}
+                                    className="block h-[75dvh] w-full rounded-md border border-[var(--app-border)] bg-white"
+                                />
+                            ) : mediaPreview.kind === 'audio' ? (
+                                <div className="rounded-md border border-[var(--app-border)] bg-[var(--app-subtle-bg)] p-4">
+                                    <audio controls preload="metadata" src={mediaBlobUrl} className="w-full" />
+                                </div>
+                            ) : (
+                                <video
+                                    controls
+                                    preload="metadata"
+                                    src={mediaBlobUrl}
+                                    className="block max-h-[75dvh] w-full rounded-md border border-[var(--app-border)] bg-black"
+                                />
+                            )
                         ) : binaryFile ? (
                             <div className="text-sm text-[var(--app-hint)]">
                                 {t('file.page.binary')}
@@ -544,6 +593,7 @@ export default function FilePage() {
                                             sessionId={sessionId}
                                             filePath={filePath}
                                             workspacePath={session?.metadata?.path}
+                                            extraReadableRoots={extraReadableRoots}
                                             fileSearch={markdownLinkSearch}
                                         />
                                     </div>

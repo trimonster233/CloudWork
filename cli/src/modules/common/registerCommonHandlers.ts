@@ -19,7 +19,15 @@ import { registerSlashCommandHandlers } from './handlers/slashCommands'
 import { registerSkillsHandlers } from './handlers/skills'
 import { registerUploadHandlers } from './handlers/uploads'
 
-export function registerCommonHandlers(rpcHandlerManager: RpcHandlerManager, workingDirectory: string): void {
+export interface CommonHandlersOptions {
+    getExtraReadOnlyRoots?: () => readonly string[]
+}
+
+export function registerCommonHandlers(
+    rpcHandlerManager: RpcHandlerManager,
+    workingDirectory: string,
+    options?: CommonHandlersOptions
+): void {
     registerAgyModelHandlers(rpcHandlerManager)
     registerBashHandlers(rpcHandlerManager, workingDirectory)
     registerClaudeModelHandlers(rpcHandlerManager)
@@ -31,8 +39,8 @@ export function registerCommonHandlers(rpcHandlerManager: RpcHandlerManager, wor
     registerGrokModelHandlers(rpcHandlerManager)
     registerCopilotModelHandlers(rpcHandlerManager)
     registerKimiModelHandlers(rpcHandlerManager)
-    registerFileHandlers(rpcHandlerManager, workingDirectory)
-    registerDirectoryHandlers(rpcHandlerManager, workingDirectory)
+    registerFileHandlers(rpcHandlerManager, workingDirectory, options?.getExtraReadOnlyRoots)
+    registerDirectoryHandlers(rpcHandlerManager, workingDirectory, options?.getExtraReadOnlyRoots)
     registerRipgrepHandlers(rpcHandlerManager, workingDirectory)
     registerDifftasticHandlers(rpcHandlerManager, workingDirectory)
     registerSlashCommandHandlers(rpcHandlerManager, workingDirectory)

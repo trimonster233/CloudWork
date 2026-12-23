@@ -204,6 +204,15 @@ describe('remarkFilePathLinks — explicit markdown links', () => {
         expect(link.url).toBe('hapi-file-candidate:' + encodeURIComponent(expectedPath))
     })
 
+    it('rewrites file:// links with known file extensions to hapi-file-candidate (stripping #L lines)', () => {
+        const nodes = transformNodes([
+            linkNode('file:///home/ada/coding/hapi/docs/a.md#L10-L20', 'a.md'),
+            linkNode('file:///home/ada/.gemini/antigravity-cli/brain/conv-12345678/walkthrough.md', 'walkthrough.md')
+        ])
+        expect(nodes[0]?.url).toBe('hapi-file-candidate:' + encodeURIComponent('/home/ada/coding/hapi/docs/a.md'))
+        expect(nodes[1]?.url).toBe('hapi-file-candidate:' + encodeURIComponent('/home/ada/.gemini/antigravity-cli/brain/conv-12345678/walkthrough.md'))
+    })
+
     it.each([
         'https://example.com/a.md',
         'mailto:dev@example.com',

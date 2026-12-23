@@ -26,6 +26,28 @@ export function resolveImageMimeType(path: string): string | null {
     return IMAGE_MIME_BY_EXTENSION[ext] ?? null
 }
 
+export type MediaPreviewKind = 'pdf' | 'audio' | 'video'
+
+const MEDIA_PREVIEW_BY_EXTENSION: Record<string, { kind: MediaPreviewKind; mimeType: string }> = {
+    pdf: { kind: 'pdf', mimeType: 'application/pdf' },
+    mp3: { kind: 'audio', mimeType: 'audio/mpeg' },
+    wav: { kind: 'audio', mimeType: 'audio/wav' },
+    ogg: { kind: 'audio', mimeType: 'audio/ogg' },
+    m4a: { kind: 'audio', mimeType: 'audio/mp4' },
+    flac: { kind: 'audio', mimeType: 'audio/flac' },
+    mp4: { kind: 'video', mimeType: 'video/mp4' },
+    webm: { kind: 'video', mimeType: 'video/webm' },
+    mov: { kind: 'video', mimeType: 'video/quicktime' },
+}
+
+export function resolveMediaPreview(path: string): { kind: MediaPreviewKind; mimeType: string } | null {
+    const parts = path.split('.')
+    if (parts.length <= 1) return null
+    const ext = parts[parts.length - 1]?.toLowerCase()
+    if (!ext) return null
+    return MEDIA_PREVIEW_BY_EXTENSION[ext] ?? null
+}
+
 function isBrowser(): boolean {
     return typeof window !== 'undefined' && typeof document !== 'undefined'
 }

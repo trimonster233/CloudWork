@@ -1,6 +1,8 @@
 type QueueCancelResult = boolean | 'in-flight' | 'indeterminate' | 'consumed'
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { io, type Socket } from 'socket.io-client'
 import axios from 'axios'
 import type { ZodType } from 'zod'
@@ -275,7 +277,19 @@ export class ApiSessionClient extends EventEmitter {
         })
 
         if (this.metadata?.path) {
-            registerCommonHandlers(this.rpcHandlerManager, this.metadata.path)
+            registerCommonHandlers(this.rpcHandlerManager, this.metadata.path, {
+                getExtraReadOnlyRoots: () => {
+                    const agySessionId = this.metadata?.flavor === 'agy' ? this.metadata?.agySessionId : undefined
+                    if (!agySessionId || !/^[A-Za-z0-9_-]{8,128}$/.test(agySessionId)) {
+                        return []
+                    }
+                    const home = homedir()
+                    return [
+                        join(home, '.gemini', 'antigravity-cli', 'brain', agySessionId),
+                        join(home, '.gemini', 'antigravity', 'brain', agySessionId),
+                    ]
+                }
+            })
         }
 
         this.socket = io(`${configuration.apiUrl}/cli`, {

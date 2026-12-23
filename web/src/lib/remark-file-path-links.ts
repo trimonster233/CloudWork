@@ -15,10 +15,11 @@ const TRAILING_PUNCTUATION = new Set(['.', ',', ';', ':', '!', '?'])
 // are deliberately excluded so URLs like "example.org" don't autolink.
 export const COMMON_FILE_EXTENSIONS = new Set([
     'adoc', 'astro', 'avif', 'bat', 'bmp', 'c', 'cfg', 'cjs', 'conf', 'cpp', 'css', 'csv',
-    'env', 'gif', 'go', 'gql', 'gradle', 'graphql', 'h', 'hpp', 'html', 'ico', 'ini', 'java',
-    'jpeg', 'jpg', 'js', 'json', 'jsx', 'kt', 'lock', 'md', 'mdx', 'mjs', 'mmd', 'php', 'png',
+    'env', 'flac', 'gif', 'go', 'gql', 'gradle', 'graphql', 'h', 'hpp', 'html', 'ico', 'ini', 'java',
+    'jpeg', 'jpg', 'js', 'json', 'jsx', 'kt', 'lock', 'm4a', 'md', 'mdx', 'mjs', 'mmd', 'mov', 'mp3', 'mp4',
+    'ogg', 'pdf', 'php', 'png',
     'prisma', 'properties', 'proto', 'ps1', 'puml', 'py', 'rb', 'rs', 'rst', 'scss', 'sh',
-    'sql', 'svelte', 'svg', 'swift', 'tex', 'toml', 'ts', 'tsv', 'tsx', 'txt', 'vue', 'webp',
+    'sql', 'svelte', 'svg', 'swift', 'tex', 'toml', 'ts', 'tsv', 'tsx', 'txt', 'vue', 'wav', 'webm', 'webp',
     'xml', 'yaml', 'yml', 'zsh'
 ])
 
@@ -211,11 +212,45 @@ function linkInlineCodeNode(node: MarkdownNode): MarkdownNode | null {
 //
 // Still rejects: POSIX/Windows abs / `~/` (need session cwd — handled fail-closed in <A>),
 // `../`, scheme-bearing URLs, and non-file targets (`/settings`, `#section`).
+function extractFileUrlPath(withoutMeta: string): string | null {
+    if (!/^file:\/\//i.test(withoutMeta)) return null
+    const winMatch = /^file:\/\/(?:localhost)?\/([A-Za-z]:[\\/].+)$/i.exec(withoutMeta)
+    const posixMatch = !winMatch ? /^file:\/\/(?:localhost)?(\/.+)$/i.exec(withoutMeta) : null
+    const rawPath = winMatch?.[1] ?? posixMatch?.[1]
+    if (!rawPath) return null
+    let decoded: string
+    try {
+        decoded = decodeURIComponent(rawPath)
+    } catch {
+        decoded = rawPath
+    }
+    const clean = stripLineSuffix(decoded)
+    return hasKnownFileExtension(clean) ? clean : null
+}
+
+function rewriteFileUrlLinkNode(node: MarkdownNode): boolean {
+    if (node.type !== 'link' || !node.url) return false
+    const url = node.url
+    if (!/^file:\/\//i.test(url)) return false
+    const hashIdx = url.indexOf('#')
+    const queryIdx = url.indexOf('?')
+    let cut = -1
+    if (hashIdx >= 0 && queryIdx >= 0) cut = Math.min(hashIdx, queryIdx)
+    else if (hashIdx >= 0) cut = hashIdx
+    else if (queryIdx >= 0) cut = queryIdx
+    const withoutMeta = cut >= 0 ? url.slice(0, cut) : url
+    const extracted = extractFileUrlPath(withoutMeta)
+    if (!extracted) return false
+    node.url = createFileCandidateHref(extracted)
+    return true
+}
+
 function rewriteFileLinkNode(node: MarkdownNode): void {
     if (node.type !== 'link') return
     const url = node.url
     if (!url) return
     if (url.startsWith(FILE_PATH_HREF_PREFIX)) return
+    if (rewriteFileUrlLinkNode(node)) return
 
     // Strip #fragment / ?query so `file.md#section` can still rewrite.
     const hashIdx = url.indexOf('#')
@@ -274,6 +309,7 @@ function visit(
         }
         if (child.type === 'link') {
             if (rewriteExplicitLinks) rewriteFileLinkNode(child)
+            else rewriteFileUrlLinkNode(child)
             nextChildren.push(child)
             continue
         }

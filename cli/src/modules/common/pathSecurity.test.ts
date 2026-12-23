@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { validatePath } from './pathSecurity';
+import { validatePath, validatePathWithinAnyRoot } from './pathSecurity';
 
 describe('validatePath', () => {
     const workingDir = '/home/user/project';
@@ -37,5 +37,17 @@ describe('validatePath', () => {
     it('should allow the working directory itself', () => {
         expect(validatePath('.', workingDir).valid).toBe(true);
         expect(validatePath(workingDir, workingDir).valid).toBe(true);
+    });
+});
+
+describe('validatePathWithinAnyRoot', () => {
+    const workingDir = '/home/user/project';
+    const brainRoot = '/home/user/.gemini/antigravity-cli/brain/session-1234';
+
+    it('allows files inside extra read-only roots while blocking siblings and escapes', () => {
+        expect(validatePathWithinAnyRoot(`${brainRoot}/walkthrough.md`, workingDir, [brainRoot]).valid).toBe(true);
+        expect(validatePathWithinAnyRoot('/home/user/.gemini/antigravity-cli/brain/other-session/walkthrough.md', workingDir, [brainRoot]).valid).toBe(false);
+        expect(validatePathWithinAnyRoot(`${brainRoot}/../other-session/walkthrough.md`, workingDir, [brainRoot]).valid).toBe(false);
+        expect(validatePathWithinAnyRoot('/etc/passwd', workingDir, [brainRoot]).valid).toBe(false);
     });
 });

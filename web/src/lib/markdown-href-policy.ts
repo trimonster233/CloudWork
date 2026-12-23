@@ -168,9 +168,43 @@ function looksPathLike(path: string): boolean {
  *
  * @param workspacePath session metadata.path when available (enables ~/ expansion + containment)
  */
+export function buildAgyReadableRoots(
+    workspacePath: string | null | undefined,
+    agySessionId: string | null | undefined
+): string[] {
+    if (!workspacePath || !agySessionId || !/^[A-Za-z0-9_-]{8,128}$/.test(agySessionId)) {
+        return []
+    }
+    const home = inferHomeDir(workspacePath)
+    if (!home) return []
+    const sep = home.includes('\\') && !home.includes('/') ? '\\' : '/'
+    return [
+        `${home}${sep}.gemini${sep}antigravity-cli${sep}brain${sep}${agySessionId}`,
+        `${home}${sep}.gemini${sep}antigravity${sep}brain${sep}${agySessionId}`,
+    ]
+}
+
+function isWithinAnyRoot(
+    absPath: string,
+    workspacePath: string | null | undefined,
+    extraReadableRoots?: readonly string[]
+): boolean {
+    if (workspacePath && isWithinWorkspace(absPath, workspacePath)) {
+        return true
+    }
+    if (extraReadableRoots) {
+        for (const root of extraReadableRoots) {
+            if (root && isWithinWorkspace(absPath, root)) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
 export function classifyNoSchemeHref(
     href: string,
-    options: { workspacePath?: string | null } = {}
+    options: { workspacePath?: string | null; extraReadableRoots?: readonly string[] } = {}
 ): MarkdownHrefDecision {
     const trimmed = href.trim()
     if (!trimmed) return { action: 'inert' }
@@ -190,6 +224,7 @@ export function classifyNoSchemeHref(
     }
     const path = stripLineSuffix(decodedPath)
     const workspacePath = options.workspacePath ?? null
+    const extraReadableRoots = options.extraReadableRoots
 
     if (isRepoRelativeCandidate(path)) {
         return { action: 'file', path }
@@ -198,14 +233,14 @@ export function classifyNoSchemeHref(
     // Absolute / tilde targets need workspace metadata so we can fail closed on
     // out-of-tree paths (remark deliberately does not rewrite POSIX abs).
     if (isWindowsAbsolutePath(path) && hasKnownFileExtension(path)) {
-        if (!workspacePath || !isWithinWorkspace(path, workspacePath)) {
+        if (!isWithinAnyRoot(path, workspacePath, extraReadableRoots)) {
             return { action: 'inert' }
         }
         return { action: 'file', path }
     }
 
     if (path.startsWith('/') && hasKnownFileExtension(path)) {
-        if (!workspacePath || !isWithinWorkspace(path, workspacePath)) {
+        if (!isWithinAnyRoot(path, workspacePath, extraReadableRoots)) {
             return { action: 'inert' }
         }
         return { action: 'file', path }
@@ -215,7 +250,7 @@ export function classifyNoSchemeHref(
         if (!hasKnownFileExtension(path)) return { action: 'inert' }
         const expanded = expandTildePath(path, workspacePath)
         if (!expanded) return { action: 'inert' }
-        if (!workspacePath || !isWithinWorkspace(expanded, workspacePath)) {
+        if (!isWithinAnyRoot(expanded, workspacePath, extraReadableRoots)) {
             return { action: 'inert' }
         }
         return { action: 'file', path: expanded }
@@ -235,7 +270,8 @@ export function classifyNoSchemeHref(
 export function resolveMarkdownRelativePath(
     markdownFilePath: string,
     href: string,
-    workspacePath: string | null
+    workspacePath: string | null,
+    extraReadableRoots?: readonly string[]
 ): string | null {
     const { path: rawPath } = splitHrefMeta(href.trim())
     if (!rawPath || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(rawPath) || /^[/\\~]/.test(rawPath)) return null
@@ -249,7 +285,7 @@ export function resolveMarkdownRelativePath(
     const resolved = resolveLexicalPath(`${dir}${path}`)
     if (!resolved) return null
     if (resolved.startsWith('/') || isWindowsAbsolutePath(resolved)) {
-        return workspacePath && isWithinWorkspace(resolved, workspacePath) ? resolved : null
+        return isWithinAnyRoot(resolved, workspacePath, extraReadableRoots) ? resolved : null
     }
     return resolved
 }

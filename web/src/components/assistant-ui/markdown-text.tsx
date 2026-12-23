@@ -29,7 +29,7 @@ import { CopyIcon, CheckIcon, WrapIcon } from '@/components/icons'
 import { useTranslation } from '@/lib/use-translation'
 import { useOptionalHappyChatContext } from '@/components/AssistantChat/context'
 import { decodeFilePathCandidateHref, decodeFilePathHref, remarkFilePathLinks } from '@/lib/remark-file-path-links'
-import { classifyNoSchemeHref, resolveMarkdownRelativePath } from '@/lib/markdown-href-policy'
+import { buildAgyReadableRoots, classifyNoSchemeHref, resolveMarkdownRelativePath } from '@/lib/markdown-href-policy'
 import { useQuery } from '@tanstack/react-query'
 import { useAppContext } from '@/lib/app-context'
 import { queryKeys } from '@/lib/query-keys'
@@ -60,6 +60,7 @@ export type MarkdownFileBaseValue = {
     sessionId: string
     filePath: string
     workspacePath: string | null
+    extraReadableRoots?: readonly string[]
     fileSearch: MarkdownFileSearch
 }
 export const MarkdownFileBaseContext = createContext<MarkdownFileBaseValue | null>(null)
@@ -721,7 +722,7 @@ function A(props: ComponentPropsWithoutRef<'a'>) {
     }
 
     const relativeFilePath = fileBase && typeof props.href === 'string'
-        ? resolveMarkdownRelativePath(fileBase.filePath, props.href, fileBase.workspacePath)
+        ? resolveMarkdownRelativePath(fileBase.filePath, props.href, fileBase.workspacePath, fileBase.extraReadableRoots)
         : null
     if (fileBase && relativeFilePath) {
         const split = renderSplitInteractiveImageLink(
@@ -752,12 +753,14 @@ function A(props: ComponentPropsWithoutRef<'a'>) {
 
     const { onClick, href, ...rest } = props
 
-    // Windows candidate (or raw / %5C-normalized drive path): classify with workspace
-    // before painting FilePathAnchor or treating `C:` as a custom URI scheme.
-    // Candidates are Windows-only; reject empty / non-drive payloads fail-closed
-    // (do not fall through to custom-scheme confirmation for this scheme).
+    // File candidates (Windows drive paths and rewritten file:// URLs): classify
+    // with workspace + allowed read-only roots before painting FilePathAnchor.
+    // Never allow candidates to fall through to SPA navigation or custom schemes.
     const isCandidateHref = href ? normalizedScheme(href) === 'hapi-file-candidate' : false
-    if (isCandidateHref && (!candidatePath || !/^[A-Za-z]:[\\/]/.test(candidatePath))) {
+    const isAbsoluteCandidatePath = Boolean(
+        candidatePath && (/^[A-Za-z]:[\\/]/.test(candidatePath) || candidatePath.startsWith('/'))
+    )
+    if (isCandidateHref && !isAbsoluteCandidatePath) {
         return (
             <InertMarkdownHref href={href ?? ''} className={props.className}>
                 {props.children}
@@ -765,8 +768,8 @@ function A(props: ComponentPropsWithoutRef<'a'>) {
         )
     }
 
-    const windowsPathFromHref = (() => {
-        if (candidatePath) return candidatePath
+    const candidateOrWindowsPath = (() => {
+        if (candidatePath && isAbsoluteCandidatePath) return candidatePath
         if (!href) return null
         if (/^[A-Za-z]:[\\/]/.test(href)) return href
         // mdast→hast may percent-encode backslashes before props.href arrives.
@@ -780,30 +783,49 @@ function A(props: ComponentPropsWithoutRef<'a'>) {
         return null
     })()
 
-    if (windowsPathFromHref || (href && !hasScheme(href))) {
-        const decision = classifyNoSchemeHref(windowsPathFromHref ?? href!, {
-            workspacePath: chat?.metadata?.path ?? null,
+    if (candidateOrWindowsPath || (href && !hasScheme(href))) {
+        const workspacePath = chat?.metadata?.path ?? fileBase?.workspacePath ?? null
+        const extraReadableRoots = chat
+            ? buildAgyReadableRoots(chat.metadata?.path, chat.metadata?.agySessionId)
+            : fileBase?.extraReadableRoots
+        const decision = classifyNoSchemeHref(candidateOrWindowsPath ?? href!, {
+            workspacePath,
+            extraReadableRoots,
         })
+        const activeSessionId = chat?.sessionId ?? fileBase?.sessionId ?? null
         if (decision.action === 'file') {
-            if (!chat) {
-                return <InertMarkdownHref href={href ?? windowsPathFromHref ?? ''} className={props.className}>{props.children}</InertMarkdownHref>
+            if (!activeSessionId) {
+                return <InertMarkdownHref href={href ?? candidateOrWindowsPath ?? ''} className={props.className}>{props.children}</InertMarkdownHref>
             }
             const split = renderSplitInteractiveImageLink(
                 props.children,
                 fileBase,
                 (children, key) => (
-                    <FilePathAnchor key={key} {...props} filePath={decision.path} sessionId={chat.sessionId}>
+                    <FilePathAnchor
+                        key={key}
+                        {...props}
+                        filePath={decision.path}
+                        sessionId={activeSessionId}
+                        fileSearch={chat ? undefined : fileBase?.fileSearch}
+                    >
                         {children}
                     </FilePathAnchor>
                 ),
             )
             if (split) return split
-            return <FilePathAnchor {...props} filePath={decision.path} sessionId={chat.sessionId} />
+            return (
+                <FilePathAnchor
+                    {...props}
+                    filePath={decision.path}
+                    sessionId={activeSessionId}
+                    fileSearch={chat ? undefined : fileBase?.fileSearch}
+                />
+            )
         }
-        if (decision.action === 'inert') {
-            return <InertMarkdownHref href={href ?? windowsPathFromHref ?? ''} className={props.className}>{props.children}</InertMarkdownHref>
+        if (decision.action === 'inert' || isCandidateHref) {
+            return <InertMarkdownHref href={href ?? candidateOrWindowsPath ?? ''} className={props.className}>{props.children}</InertMarkdownHref>
         }
-        // action === 'navigate' → fall through (only for non-Windows scheme-less SPA)
+        // action === 'navigate' → fall through (only for non-candidate scheme-less SPA)
     }
 
     const isAllowed = ctx?.isAllowed ?? (() => false)
@@ -813,7 +835,7 @@ function A(props: ComponentPropsWithoutRef<'a'>) {
     // scheme, which previously caused the onClick handler to preventDefault and
     // silently break all relative markdown links. Treat them as 'iana' so the
     // browser or SPA router can navigate normally.
-    const isRelative = href ? (!hasScheme(href) || Boolean(windowsPathFromHref)) : false
+    const isRelative = href ? (!hasScheme(href) || Boolean(candidateOrWindowsPath)) : false
     const classification = href && !isRelative ? classifyScheme(href) : 'iana'
     const colonIdx = href ? href.indexOf(':') : -1
     const scheme = colonIdx > 0 && !isRelative ? href!.slice(0, colonIdx).toLowerCase() : ''

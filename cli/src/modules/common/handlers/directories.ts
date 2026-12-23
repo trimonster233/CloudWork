@@ -1,10 +1,10 @@
 import { logger } from '@/ui/logger'
-import { readdir, realpath, stat } from 'fs/promises'
+import { readdir, stat } from 'fs/promises'
 import { basename, join, resolve } from 'path'
 import type { DirectoryEntry, FileMetadataEntry, ListDirectoryResponse, StatFilesResponse } from '@hapi/protocol/apiTypes'
 import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
 import type { RpcHandlerManager } from '@/api/rpc/RpcHandlerManager'
-import { resolveRealPathWithinWorkingDirectory, validatePath } from '../pathSecurity'
+import { resolveRealPathWithinAnyRoot, validatePath, validatePathWithinAnyRoot } from '../pathSecurity'
 import { getErrorMessage, rpcError } from '../rpcResponses'
 
 interface ListDirectoryRequest {
@@ -35,19 +35,27 @@ interface GetDirectoryTreeResponse {
     error?: string
 }
 
-export function registerDirectoryHandlers(rpcHandlerManager: RpcHandlerManager, workingDirectory: string): void {
+export function registerDirectoryHandlers(
+    rpcHandlerManager: RpcHandlerManager,
+    workingDirectory: string,
+    getExtraReadOnlyRoots?: () => readonly string[]
+): void {
     rpcHandlerManager.registerHandler<ListDirectoryRequest, ListDirectoryResponse>(RPC_METHODS.ListDirectory, async (data) => {
         logger.debug('List directory request:', data.path)
 
         const targetPath = data.path || '.'
+        const extraRoots = getExtraReadOnlyRoots?.() ?? []
 
-        const validation = validatePath(targetPath, workingDirectory)
+        const validation = validatePathWithinAnyRoot(targetPath, workingDirectory, extraRoots)
         if (!validation.valid) {
             return rpcError(validation.error ?? 'Invalid directory path')
         }
 
         try {
-            const resolvedPath = resolve(workingDirectory, targetPath)
+            const resolvedPath = await resolveRealPathWithinAnyRoot(targetPath, workingDirectory, extraRoots)
+            if (!resolvedPath) {
+                return rpcError('Access denied: resolved directory is outside allowed roots')
+            }
             const entries = await readdir(resolvedPath, { withFileTypes: true })
 
             const directoryEntries: DirectoryEntry[] = await Promise.all(
@@ -102,8 +110,9 @@ export function registerDirectoryHandlers(rpcHandlerManager: RpcHandlerManager, 
             return rpcError('Invalid file paths')
         }
 
+        const extraRoots = getExtraReadOnlyRoots?.() ?? []
         for (const path of data.paths) {
-            const validation = validatePath(path, workingDirectory)
+            const validation = validatePathWithinAnyRoot(path, workingDirectory, extraRoots)
             if (!validation.valid) {
                 return rpcError(validation.error ?? 'Invalid file path')
             }
@@ -113,17 +122,12 @@ export function registerDirectoryHandlers(rpcHandlerManager: RpcHandlerManager, 
             return { success: true, entries: [] }
         }
 
-        const resolvedWorkingDirectory = await realpath(workingDirectory).catch(() => null)
-        if (!resolvedWorkingDirectory) {
-            return { success: true, entries: data.paths.map((path) => ({ path })) }
-        }
-
         const entries = await Promise.all(data.paths.map(async (path) => {
             try {
-                const resolvedPath = await resolveRealPathWithinWorkingDirectory(
+                const resolvedPath = await resolveRealPathWithinAnyRoot(
                     path,
                     workingDirectory,
-                    resolvedWorkingDirectory
+                    extraRoots
                 )
                 if (!resolvedPath) {
                     return { path }
