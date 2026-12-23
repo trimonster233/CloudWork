@@ -27,6 +27,7 @@ import { TunnelManager } from './tunnel'
 import { refreshRejectedRelayAuthKey, resolveRelayAuthKey } from './tunnel/relayAuth'
 import { waitForTunnelTlsReady } from './tunnel/tlsGate'
 import { ServerChanChannel } from './serverchan/channel'
+import { FeishuChannel } from './feishu/channel'
 import QRCode from 'qrcode'
 import type { Server as BunServer } from 'bun'
 import type { WebSocketData } from '@socket.io/bun-engine'
@@ -170,6 +171,20 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
     } else {
         console.log('[Hub] ServerChan: disabled (no SERVERCHAN_SENDKEY)')
     }
+    if (config.feishuEnabled) {
+        const mode = config.feishuAppId && config.feishuWebhookUrl
+            ? 'app+webhook'
+            : config.feishuAppId
+                ? 'app'
+                : 'webhook'
+        const notificationSource = formatSource(config.sources.feishuNotification)
+        const backgroundOnlySource = formatSource(config.sources.feishuBackgroundOnly)
+        console.log(`[Hub] Feishu: enabled (${mode})`)
+        console.log(`[Hub] Feishu notifications: ${config.feishuNotification ? 'enabled' : 'disabled'} (${notificationSource})`)
+        console.log(`[Hub] Feishu background-only: ${config.feishuBackgroundOnly ? 'enabled' : 'disabled'} (${backgroundOnlySource})`)
+    } else {
+        console.log('[Hub] Feishu: disabled (no FEISHU_APP_ID/FEISHU_WEBHOOK_URL)')
+    }
 
     // Display tunnel status
     if (relayFlag.enabled) {
@@ -262,6 +277,23 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
             visibilityTracker,
             config.serverChanBackgroundOnly
         ))
+    }
+
+    if (config.feishuEnabled && config.feishuNotification) {
+        notificationChannels.push(new FeishuChannel({
+            appId: config.feishuAppId,
+            appSecret: config.feishuAppSecret,
+            receiveId: config.feishuReceiveId,
+            receiveIdType: config.feishuReceiveIdType,
+            webhookUrl: config.feishuWebhookUrl,
+            webhookSecret: config.feishuWebhookSecret,
+            publicUrl: config.publicUrl,
+            hostAliases: config.feishuHostAliases,
+            apiBase: config.feishuApiBase,
+            visibilityTracker,
+            backgroundOnly: config.feishuBackgroundOnly,
+            store
+        }))
     }
 
     // Initialize Telegram bot (optional)

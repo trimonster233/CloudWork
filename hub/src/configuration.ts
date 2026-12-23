@@ -47,6 +47,16 @@ export interface ConfigSources {
     serverChanSendKey: ConfigSource
     serverChanNotification: ConfigSource
     serverChanBackgroundOnly: ConfigSource
+    feishuAppId: ConfigSource
+    feishuAppSecret: ConfigSource
+    feishuReceiveId: ConfigSource
+    feishuReceiveIdType: ConfigSource
+    feishuWebhookUrl: ConfigSource
+    feishuWebhookSecret: ConfigSource
+    feishuHostAliases: ConfigSource
+    feishuApiBase: ConfigSource
+    feishuNotification: ConfigSource
+    feishuBackgroundOnly: ConfigSource
     listenHost: ConfigSource
     listenPort: ConfigSource
     publicUrl: ConfigSource
@@ -82,6 +92,19 @@ class Configuration {
 
     /** Only send Server酱 notifications when no visible HAPI client exists */
     public readonly serverChanBackgroundOnly: boolean
+
+    /** Feishu notification configuration (Open API App mode and/or Webhook mode) */
+    public readonly feishuAppId: string | null
+    public readonly feishuAppSecret: string | null
+    public readonly feishuReceiveId: string | null
+    public readonly feishuReceiveIdType: string | null
+    public readonly feishuWebhookUrl: string | null
+    public readonly feishuWebhookSecret: string | null
+    public readonly feishuHostAliases: string | null
+    public readonly feishuApiBase: string | null
+    public readonly feishuNotification: boolean
+    public readonly feishuBackgroundOnly: boolean
+    public readonly feishuEnabled: boolean
 
     /** CLI auth token (shared secret) */
     public cliApiToken: string
@@ -152,6 +175,20 @@ class Configuration {
         this.serverChanSendKey = serverSettings.serverChanSendKey
         this.serverChanNotification = serverSettings.serverChanNotification
         this.serverChanBackgroundOnly = serverSettings.serverChanBackgroundOnly
+        this.feishuAppId = serverSettings.feishuAppId
+        this.feishuAppSecret = serverSettings.feishuAppSecret
+        this.feishuReceiveId = serverSettings.feishuReceiveId
+        this.feishuReceiveIdType = serverSettings.feishuReceiveIdType
+        this.feishuWebhookUrl = serverSettings.feishuWebhookUrl
+        this.feishuWebhookSecret = serverSettings.feishuWebhookSecret
+        this.feishuHostAliases = serverSettings.feishuHostAliases
+        this.feishuApiBase = serverSettings.feishuApiBase
+        this.feishuNotification = serverSettings.feishuNotification
+        this.feishuBackgroundOnly = serverSettings.feishuBackgroundOnly
+        this.feishuEnabled = Boolean(
+            (this.feishuAppId && this.feishuAppSecret && this.feishuReceiveId)
+            || this.feishuWebhookUrl
+        )
         this.listenHost = serverSettings.listenHost
         this.listenPort = serverSettings.listenPort
         this.publicUrl = serverSettings.publicUrl

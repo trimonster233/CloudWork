@@ -19,6 +19,16 @@ export interface Settings {
     serverChanSendKey?: string
     serverChanNotification?: boolean
     serverChanBackgroundOnly?: boolean
+    feishuAppId?: string
+    feishuAppSecret?: string
+    feishuReceiveId?: string
+    feishuReceiveIdType?: string
+    feishuWebhookUrl?: string
+    feishuWebhookSecret?: string
+    feishuHostAliases?: string
+    feishuApiBase?: string
+    feishuNotification?: boolean
+    feishuBackgroundOnly?: boolean
     listenHost?: string
     listenPort?: number
     publicUrl?: string

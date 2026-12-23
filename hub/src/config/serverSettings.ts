@@ -31,12 +31,35 @@ const PUSH_SETTING_KEYS = [
 
 export type PushSettingKey = (typeof PUSH_SETTING_KEYS)[number][0]
 
+const FEISHU_STRING_SETTING_KEYS = [
+    ['feishuAppId', 'FEISHU_APP_ID'],
+    ['feishuAppSecret', 'FEISHU_APP_SECRET'],
+    ['feishuReceiveId', 'FEISHU_RECEIVE_ID'],
+    ['feishuReceiveIdType', 'FEISHU_RECEIVE_ID_TYPE'],
+    ['feishuWebhookUrl', 'FEISHU_WEBHOOK_URL'],
+    ['feishuWebhookSecret', 'FEISHU_WEBHOOK_SECRET'],
+    ['feishuHostAliases', 'FEISHU_HOST_ALIASES'],
+    ['feishuApiBase', 'FEISHU_API_BASE'],
+] as const
+
+export type FeishuStringSettingKey = (typeof FEISHU_STRING_SETTING_KEYS)[number][0]
+
 export interface ServerSettings {
     telegramBotToken: string | null
     telegramNotification: boolean
     serverChanSendKey: string | null
     serverChanNotification: boolean
     serverChanBackgroundOnly: boolean
+    feishuAppId: string | null
+    feishuAppSecret: string | null
+    feishuReceiveId: string | null
+    feishuReceiveIdType: string | null
+    feishuWebhookUrl: string | null
+    feishuWebhookSecret: string | null
+    feishuHostAliases: string | null
+    feishuApiBase: string | null
+    feishuNotification: boolean
+    feishuBackgroundOnly: boolean
     listenHost: string
     listenPort: number
     publicUrl: string
@@ -61,12 +84,14 @@ export interface ServerSettingsResult {
         serverChanSendKey: 'env' | 'file' | 'default'
         serverChanNotification: 'env' | 'file' | 'default'
         serverChanBackgroundOnly: 'env' | 'file' | 'default'
+        feishuNotification: 'env' | 'file' | 'default'
+        feishuBackgroundOnly: 'env' | 'file' | 'default'
         listenHost: 'env' | 'file' | 'default'
         listenPort: 'env' | 'file' | 'default'
         publicUrl: 'env' | 'file' | 'default'
         corsOrigins: 'env' | 'file' | 'default'
         githubPrAwareness: 'env' | 'file' | 'default'
-    } & Record<PushSettingKey, 'env' | 'file' | 'default'>
+    } & Record<PushSettingKey, 'env' | 'file' | 'default'> & Record<FeishuStringSettingKey, 'env' | 'file' | 'default'>
     savedToFile: boolean
 }
 
@@ -133,6 +158,16 @@ export async function loadServerSettings(dataDir: string): Promise<ServerSetting
             serverChanSendKey: 'default',
             serverChanNotification: 'default',
             serverChanBackgroundOnly: 'default',
+            feishuAppId: 'default',
+            feishuAppSecret: 'default',
+            feishuReceiveId: 'default',
+            feishuReceiveIdType: 'default',
+            feishuWebhookUrl: 'default',
+            feishuWebhookSecret: 'default',
+            feishuHostAliases: 'default',
+            feishuApiBase: 'default',
+            feishuNotification: 'default',
+            feishuBackgroundOnly: 'default',
             listenHost: 'default',
             listenPort: 'default',
             publicUrl: 'default',
@@ -327,6 +362,62 @@ export async function loadServerSettings(dataDir: string): Promise<ServerSetting
             }
         }
 
+        // Feishu settings: env > file > default
+        const feishuStrings: Record<FeishuStringSettingKey, string | null> = {
+            feishuAppId: null,
+            feishuAppSecret: null,
+            feishuReceiveId: null,
+            feishuReceiveIdType: null,
+            feishuWebhookUrl: null,
+            feishuWebhookSecret: null,
+            feishuHostAliases: null,
+            feishuApiBase: null,
+        }
+        for (const [key, envName] of FEISHU_STRING_SETTING_KEYS) {
+            const envValue = process.env[envName]?.trim()
+            if (envValue) {
+                feishuStrings[key] = envValue
+                sources[key] = 'env'
+                if (settings[key] === undefined) {
+                    settings[key] = envValue
+                    needsSave = true
+                }
+            } else if (settings[key] !== undefined) {
+                feishuStrings[key] = settings[key] ?? null
+                sources[key] = 'file'
+            }
+        }
+
+        let feishuNotification = true
+        if (process.env.FEISHU_NOTIFICATION !== undefined) {
+            feishuNotification = process.env.FEISHU_NOTIFICATION === 'true'
+            sources.feishuNotification = 'env'
+            if (settings.feishuNotification === undefined) {
+                settings.feishuNotification = feishuNotification
+                needsSave = true
+            }
+        } else if (typeof settings.feishuNotification === 'boolean') {
+            feishuNotification = settings.feishuNotification
+            sources.feishuNotification = 'file'
+        } else if (settings.feishuNotification !== undefined) {
+            throw new Error('feishuNotification must be a boolean')
+        }
+
+        let feishuBackgroundOnly = false
+        if (process.env.FEISHU_BACKGROUND_ONLY !== undefined) {
+            feishuBackgroundOnly = process.env.FEISHU_BACKGROUND_ONLY === 'true'
+            sources.feishuBackgroundOnly = 'env'
+            if (settings.feishuBackgroundOnly === undefined) {
+                settings.feishuBackgroundOnly = feishuBackgroundOnly
+                needsSave = true
+            }
+        } else if (typeof settings.feishuBackgroundOnly === 'boolean') {
+            feishuBackgroundOnly = settings.feishuBackgroundOnly
+            sources.feishuBackgroundOnly = 'file'
+        } else if (settings.feishuBackgroundOnly !== undefined) {
+            throw new Error('feishuBackgroundOnly must be a boolean')
+        }
+
         return {
             settings,
             write: needsSave,
@@ -337,6 +428,9 @@ export async function loadServerSettings(dataDir: string): Promise<ServerSetting
                     serverChanSendKey,
                     serverChanNotification,
                     serverChanBackgroundOnly,
+                    ...feishuStrings,
+                    feishuNotification,
+                    feishuBackgroundOnly,
                     listenHost,
                     listenPort,
                     publicUrl,
