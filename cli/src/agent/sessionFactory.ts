@@ -224,6 +224,9 @@ function pickExistingSessionMetadata(metadata: Metadata | null | undefined): Par
     if (metadata.conversationHistoryEntryIds !== undefined) {
         preserved.conversationHistoryEntryIds = metadata.conversationHistoryEntryIds
     }
+    if (metadata.agyLastTurnMessageId !== undefined) {
+        preserved.agyLastTurnMessageId = metadata.agyLastTurnMessageId
+    }
     if (metadata.conversationHistoryDiverged !== undefined) {
         preserved.conversationHistoryDiverged = metadata.conversationHistoryDiverged
     }

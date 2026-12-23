@@ -300,6 +300,7 @@ describe('bootstrapExistingSession', () => {
             opencodeHistoryCheckpoint: checkpoint,
             opencodeForkPending: true,
             conversationHistoryEntryIds: { 'local-user-1': 'pi-entry-1' },
+            agyLastTurnMessageId: 'step-9',
             capabilities: {
                 terminal: true,
                 conversationHistory: { forkCurrent: true }
@@ -351,6 +352,7 @@ describe('bootstrapExistingSession', () => {
             opencodeHistoryCheckpoint: checkpoint,
             opencodeForkPending: true,
             conversationHistoryEntryIds: { 'local-user-1': 'pi-entry-1' },
+            agyLastTurnMessageId: 'step-9',
             capabilities: {
                 terminal: true,
                 conversationHistory: { forkCurrent: true }

@@ -2510,7 +2510,7 @@ export class SyncEngine {
     private async waitForExactNativeForkBound(
         childId: string,
         expectedNativeSessionId: string,
-        metadataKey: 'grokSessionId' | 'piSessionId' | 'opencodeSessionId' | 'codexSessionId',
+        metadataKey: 'grokSessionId' | 'piSessionId' | 'opencodeSessionId' | 'codexSessionId' | 'agySessionId',
         requireSessionReady: boolean,
         timeoutMs: number = 60_000
     ): Promise<boolean> {
@@ -2829,21 +2829,30 @@ export class SyncEngine {
                         ? { warning: 'Launch outcome is uncertain. Inspect this child before starting another branch.' } : {}) }
             }
             this.assertConversationHistoryIdle(source, false, false)
-            if (!['claude', 'codex'].includes(source.metadata?.flavor ?? 'claude')) {
-                throw new Error('Portable branches currently support Claude Code and Codex source sessions')
+            if (!['claude', 'codex', 'agy'].includes(source.metadata?.flavor ?? 'claude')) {
+                throw new Error('Portable branches currently support Claude Code, Codex, and Antigravity source sessions')
             }
             const machineId = source.metadata?.machineId
             const directory = source.metadata?.path
             const machine = machineId ? this.getMachineByNamespace(machineId, namespace) : undefined
             if (!machineId || !directory || !machine?.active) throw new Error('Source machine must be online')
             if (request.model) {
-                const catalog = request.agent === 'claude'
-                    ? await this.listClaudeModelsForMachine(machineId)
-                    : await this.listCodexModelsForMachine(machineId)
-                const models = 'availableModels' in catalog
-                    ? catalog.availableModels?.map(model => model.value)
-                    : 'models' in catalog ? catalog.models?.map(model => model.id) : []
-                if (!catalog.success || !models?.includes(request.model)) throw new Error('Selected model is not available on the source machine')
+                if (request.agent === 'agy') {
+                    const catalog = await this.listAgyModelsForMachine(machineId)
+                    const agyModels = catalog.availableModels ?? []
+                    const allowedIds = new Set(agyModels.map(model => model.modelId))
+                    if (!catalog.success || !allowedIds.has(request.model)) {
+                        throw new Error('Selected model is not available on the source machine')
+                    }
+                } else {
+                    const catalog = request.agent === 'claude'
+                        ? await this.listClaudeModelsForMachine(machineId)
+                        : await this.listCodexModelsForMachine(machineId)
+                    const models = 'availableModels' in catalog
+                        ? catalog.availableModels?.map(model => model.value)
+                        : 'models' in catalog ? catalog.models?.map(model => model.id) : []
+                    if (!catalog.success || !models?.includes(request.model)) throw new Error('Selected model is not available on the source machine')
+                }
             }
             // Catalog discovery is asynchronous; reject if a new turn began meanwhile.
             const latestSource = this.getSessionByNamespace(sessionId, namespace)
@@ -3387,6 +3396,15 @@ export class SyncEngine {
         } else if (flavor === 'claude') {
             // Child will bind the forked Claude id after --fork-session starts.
             childMetadata.claudeSessionId = rpcResult.forkSession ? undefined : rpcResult.nativeSessionId
+        } else if (flavor === 'agy') {
+            childMetadata.agySessionId = rpcResult.nativeSessionId
+            childMetadata.agyProtocol = 'acp'
+            const inheritedLastMsgId = messageLocalId
+                ? source.metadata?.conversationHistoryEntryIds?.[messageLocalId]
+                : source.metadata?.agyLastTurnMessageId
+            if (inheritedLastMsgId) {
+                childMetadata.agyLastTurnMessageId = inheritedLastMsgId
+            }
         }
 
         // A Pi native fork already carries the branch's authoritative model and
@@ -3498,6 +3516,17 @@ export class SyncEngine {
                     throw new Error('OpenCode fork could not load the forked native session')
                 }
                 this.completeOpencodeForkValidation(childId, namespace)
+            }
+
+            if (flavor === 'agy') {
+                // Like OpenCode, agy seeds agySessionId from the resume id before
+                // ACP initialize; wait for session-ready with the exact forked id.
+                const bound = await this.waitForExactNativeForkBound(
+                    childId, rpcResult.nativeSessionId, 'agySessionId', true
+                )
+                if (!bound) {
+                    throw new Error('Antigravity fork could not load the forked native session')
+                }
             }
 
             return { type: 'success', sessionId: childId }

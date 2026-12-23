@@ -18,7 +18,9 @@ export function BranchConversationDialog(props: {
     onSubmit: (options: BranchConversationRequest) => Promise<void>
 }) {
     const { t } = useTranslation()
-    const [agent, setAgent] = useState<'claude' | 'codex'>(props.sourceAgent === 'codex' ? 'codex' : 'claude')
+    const [agent, setAgent] = useState<'claude' | 'codex' | 'agy'>(
+        props.sourceAgent === 'codex' ? 'codex' : props.sourceAgent === 'agy' ? 'agy' : 'claude'
+    )
     const [model, setModel] = useState('')
     const [boundary, setBoundary] = useState<'before' | 'after'>('before')
     const [workspace, setWorkspace] = useState<'current' | 'worktree'>('current')
@@ -35,6 +37,11 @@ export function BranchConversationDialog(props: {
                 const result = await props.api.getMachineClaudeModels(props.machineId)
                 if (!result.success) throw new Error(result.error ?? t('branch.modelsError'))
                 return (result.availableModels ?? []).map(item => ({ value: item.value, label: item.displayName ?? item.value }))
+            }
+            if (agent === 'agy') {
+                const result = await props.api.getMachineAgyModels(props.machineId)
+                if (!result.success) throw new Error(result.error ?? t('branch.modelsError'))
+                return (result.availableModels ?? []).map(item => ({ value: item.modelId, label: item.name ?? item.modelId }))
             }
             const result = await props.api.getMachineCodexModels(props.machineId)
             if (!result.success) throw new Error(result.error ?? t('branch.modelsError'))
@@ -72,8 +79,8 @@ export function BranchConversationDialog(props: {
                 </label> : <p className="text-sm">{t('branch.current')}</p>}
                 <label className="text-sm">Harness
                     <SelectControl aria-label="Harness" className={control} value={agent} disabled={pending}
-                        onChange={event => { setAgent(event.target.value as 'claude' | 'codex'); setModel('') }}>
-                        <option value="claude">Claude Code</option><option value="codex">Codex</option>
+                        onChange={event => { setAgent(event.target.value as 'claude' | 'codex' | 'agy'); setModel('') }}>
+                        <option value="claude">Claude Code</option><option value="codex">Codex</option><option value="agy">Antigravity</option>
                     </SelectControl>
                 </label>
                 <label className="text-sm">{t('newSession.model')}

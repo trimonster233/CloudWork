@@ -115,6 +115,7 @@ type AcpInitializeResult = {
         loadSession?: boolean;
         promptCapabilities?: unknown;
         sessionCapabilities?: Record<string, unknown>;
+        session_capabilities?: Record<string, unknown>;
         _meta?: Record<string, unknown>;
     };
 };
@@ -188,6 +189,7 @@ export class AcpSdkBackend implements AgentBackend {
     private usageUpdateListener: ((msg: AgentMessage) => void) | null = null;
     private sessionInfoUpdateListener: ((update: AcpSessionInfoUpdate) => void) | null = null;
     private userMessageChunkListener: ((text: string) => void) | null = null;
+    private agentMessageIdListener: ((messageId: string) => void) | null = null;
     /** Fired on foreground ACP state / permission so launchers can bump hub thinking (#1470). */
     private agentActivityListener: AgentActivityListener | null = null;
     /** Debounce timer for state_update running → thinking (#1502 chatter). */
@@ -442,8 +444,16 @@ export class AcpSdkBackend implements AgentBackend {
 
     /** DSH's current ACP profile exposes `session/resume` under this capability. */
     supportsSessionResume(): boolean {
-        const capabilities = this.initializeResult?.agentCapabilities?.sessionCapabilities;
+        const capabilities = this.initializeResult?.agentCapabilities?.sessionCapabilities
+            ?? this.initializeResult?.agentCapabilities?.session_capabilities;
         return Boolean(capabilities && Object.prototype.hasOwnProperty.call(capabilities, 'resume'));
+    }
+
+    /** Whether the ACP agent advertises `session/fork` (e.g. Antigravity CLI 1.6+). */
+    supportsSessionFork(): boolean {
+        const capabilities = this.initializeResult?.agentCapabilities?.sessionCapabilities
+            ?? this.initializeResult?.agentCapabilities?.session_capabilities;
+        return Boolean(capabilities && Object.prototype.hasOwnProperty.call(capabilities, 'fork'));
     }
 
     /**
@@ -620,6 +630,33 @@ export class AcpSdkBackend implements AgentBackend {
         this.setActiveSessionId(sessionId);
         this.captureSessionMetadata(sessionId, response);
         return sessionId;
+    }
+
+    /**
+     * Fork an existing session through standard ACP `session/fork`.
+     * Intentionally does NOT change `this.activeSessionId`: the parent backend
+     * continues serving its original session while the forked child is spawned
+     * in its own Runner process.
+     */
+    async forkSession(
+        config: AgentSessionConfig & { sessionId: string }
+    ): Promise<string> {
+        if (!this.transport) {
+            throw new Error('ACP transport not initialized');
+        }
+
+        const response = await this.transport.sendRequest('session/fork', {
+            sessionId: config.sessionId,
+            cwd: config.cwd,
+            mcpServers: config.mcpServers,
+            ...(config.meta ? { _meta: config.meta } : {})
+        });
+
+        const forkedSessionId = isObject(response) ? asString(response.sessionId) : null;
+        if (!forkedSessionId) {
+            throw new Error('Invalid session/fork response from ACP agent');
+        }
+        return forkedSessionId;
     }
 
     async setModel(
@@ -807,6 +844,11 @@ export class AcpSdkBackend implements AgentBackend {
     /** Called in order with agent output: text buffered before an echo is flushed first. */
     setUserMessageChunkListener(listener: ((text: string) => void) | null): void {
         this.userMessageChunkListener = listener;
+    }
+
+    /** Called when agent_message_chunk / agent_thought_chunk carries a native messageId. */
+    setAgentMessageIdListener(listener: ((messageId: string) => void) | null): void {
+        this.agentMessageIdListener = listener;
     }
 
     /**
@@ -1679,6 +1721,17 @@ export class AcpSdkBackend implements AgentBackend {
             }
         }
         if (sessionId) this.options.onSessionUpdate?.(sessionId, update);
+        if (
+            this.agentMessageIdListener
+            && isObject(update)
+            && (update.sessionUpdate === ACP_SESSION_UPDATE_TYPES.agentMessageChunk
+                || update.sessionUpdate === ACP_SESSION_UPDATE_TYPES.agentThoughtChunk)
+        ) {
+            const messageId = asString(update.messageId);
+            if (messageId) {
+                this.agentMessageIdListener(messageId);
+            }
+        }
         this.forwardSessionInfoUpdate(sessionId, update);
         this.captureUsageUpdate(update);
         this.notifyAgentActivity(update);

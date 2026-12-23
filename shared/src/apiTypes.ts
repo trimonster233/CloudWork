@@ -829,7 +829,7 @@ export const BranchConversationRequestSchema = z.object({
     messageLocalId: z.string().min(1).optional(),
     messageId: z.string().min(1).optional(),
     boundary: z.enum(['before', 'after']).default('before'),
-    agent: z.enum(['claude', 'codex']),
+    agent: z.enum(['claude', 'codex', 'agy']),
     model: z.string().trim().min(1).max(256).optional(),
     workspace: z.enum(['current', 'worktree']).default('current'),
     worktreeName: z.string().trim().min(1).max(100).optional(),

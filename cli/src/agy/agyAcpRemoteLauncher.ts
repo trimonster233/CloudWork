@@ -57,6 +57,7 @@ import { buildAgyPromptContent } from './utils/agyPromptContent';
 import { AGY_SAFE_HAPI_MCP_TOOLS, getAgySystemPromptAppend } from './utils/systemPrompt';
 import { applyAgySessionTitleFallback } from './agySessionTitle';
 import { readAgyConversationTitle } from './agyNativeTitle';
+import { AgyConversationHistory } from './conversationHistory';
 import {
     QUESTION_TOOL_NAME,
     agyQuestionContent,
@@ -412,6 +413,8 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
     private hasReceivedAvailableCommands = false;
     private cachedAvailableCommands: AcpAvailableCommand[] = [];
     private readonly availableCommandsWaiters: Array<() => void> = [];
+    private readonly conversationHistory = new AgyConversationHistory(() => this.backend);
+    private currentTurnLastMessageId: string | null = null;
 
     constructor(session: AgySession, opts: {
         createBackend?: () => AcpSdkBackend;
@@ -473,6 +476,19 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
         session.client.rpcHandlerManager.registerHandler(
             RPC_METHODS.ListSlashCommands,
             async () => await this.handleListSlashCommands()
+        );
+        this.conversationHistory.setPublishCapabilities(async () => {
+            this.publishConversationHistoryMetadata();
+        });
+        session.client.rpcHandlerManager.registerHandler(
+            RPC_METHODS.ForkConversation,
+            async (payload: unknown) => {
+                const messageLocalId = payload && typeof payload === 'object' && !Array.isArray(payload)
+                    && typeof (payload as { messageLocalId?: unknown }).messageLocalId === 'string'
+                    ? (payload as { messageLocalId: string }).messageLocalId
+                    : undefined;
+                return await this.conversationHistory.fork(messageLocalId);
+            }
         );
         const titleSync = createAcpSessionTitleSync(session.client);
         this.titleSync = titleSync;
@@ -864,6 +880,7 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
 
         const abortController = new AbortController();
         this.reactiveWakeupAbort = abortController;
+        this.conversationHistory.setBusy(true);
         session.onThinkingChange(true);
 
         let watchedStepIndex = this.pausedWakeupStepIndex ?? this.lastTranscriptStepIndex;
@@ -995,11 +1012,61 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
                 await this.waitWakeupTick(acpSessionId, pollIntervalMs, abortController.signal);
             }
         } finally {
+            this.conversationHistory.setBusy(false);
             if (this.reactiveWakeupAbort === abortController) {
                 this.reactiveWakeupAbort = null;
             }
             // A Stop that landed while the wakeup was already settling ends with it.
             if (abortController.signal.aborted) this.discardingStoppedStarts = false;
+        }
+    }
+
+    private publishConversationHistoryMetadata(): void {
+        const conversationHistory = this.conversationHistory.getCapabilitiesForMetadata()?.conversationHistory;
+        const points = this.conversationHistory.getHistoryPoints();
+        const entryIds = this.conversationHistory.getHistoryEntryIds();
+        const lastMessageId = this.conversationHistory.getLastCompletedTurnMessageId();
+        const hasPoints = Object.keys(points).length > 0;
+        const hasEntryIds = Object.keys(entryIds).length > 0;
+        try {
+            this.session.client.updateMetadata((metadata) => {
+                const prevCapabilities = metadata?.capabilities;
+                let nextCapabilities = prevCapabilities;
+                if (conversationHistory) {
+                    nextCapabilities = { ...prevCapabilities, conversationHistory };
+                } else if (prevCapabilities && 'conversationHistory' in prevCapabilities) {
+                    const rest = { ...prevCapabilities };
+                    delete rest.conversationHistory;
+                    nextCapabilities = Object.keys(rest).length > 0 ? rest : undefined;
+                }
+                if (
+                    nextCapabilities === prevCapabilities
+                    && !hasPoints
+                    && !hasEntryIds
+                    && !lastMessageId
+                ) {
+                    return metadata;
+                }
+                return {
+                    ...metadata,
+                    ...(nextCapabilities !== undefined ? { capabilities: nextCapabilities } : {}),
+                    ...(hasPoints ? {
+                        conversationHistoryPoints: {
+                            ...metadata?.conversationHistoryPoints,
+                            ...points
+                        }
+                    } : {}),
+                    ...(hasEntryIds ? {
+                        conversationHistoryEntryIds: {
+                            ...metadata?.conversationHistoryEntryIds,
+                            ...entryIds
+                        }
+                    } : {}),
+                    ...(lastMessageId ? { agyLastTurnMessageId: lastMessageId } : {})
+                };
+            });
+        } catch {
+            // Best-effort; transient disconnects or unit test mocks must not crash the loop.
         }
     }
 
@@ -1097,6 +1164,9 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
                 this.recordAvailableCommands(commands);
             });
             backend.setUserMessageChunkListener((text) => this.handleUserEcho(text));
+            backend.setAgentMessageIdListener?.((messageId) => {
+                this.currentTurnLastMessageId = messageId;
+            });
             backend.onStderrError((error) => {
                 logger.debug('[agy-acp] stderr error', error);
                 session.sendSessionEvent({ type: 'message', message: error.message });
@@ -1163,6 +1233,18 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
             }
             this.syncTranscriptCursor();
             session.onSessionFound(acpSessionId);
+            if (!resumeSessionId || resumeSessionId !== acpSessionId) {
+                this.conversationHistory.resetSessionHistory();
+            } else if (typeof session.client.getMetadata === 'function') {
+                this.conversationHistory.restoreFromMetadata(session.client.getMetadata());
+            }
+            this.conversationHistory.setSession(
+                acpSessionId,
+                session.path,
+                this.acpMcpServers,
+                (currentBackend) => this.sessionMetaForBackend(currentBackend)
+            );
+            await this.conversationHistory.syncCapabilitiesFromBackend();
             session.client.emitSessionReady();
             if (resumeSessionId === acpSessionId) {
                 const existingTitle = await readAgyConversationTitle(acpSessionId);
@@ -1267,6 +1349,7 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
     /** Stops a backend for good: late permission requests are cancelled, not approved. */
     private async retireBackend(backend: AcpSdkBackend): Promise<void> {
         backend.setAvailableCommandsUpdateListener?.(null);
+        backend.setAgentMessageIdListener?.(null);
         backend.onPermissionRequest((request) => {
             void backend.respondToPermission(request.sessionId, request, { outcome: 'cancelled' });
         });
@@ -1330,6 +1413,8 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
             };
         }
         session.onThinkingChange(true);
+        this.conversationHistory.setBusy(true);
+        this.currentTurnLastMessageId = null;
         this.turnPermissionMode = mode.permissionMode;
         let releaseSteerWait!: () => void;
         const steerWaitReleased = new Promise<void>((resolve) => { releaseSteerWait = resolve; });
@@ -1369,6 +1454,9 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
                 if (acknowledged || localIds.length === 0) return;
                 acknowledged = true;
                 session.client.emitMessagesConsumed(localIds);
+                if (!internalWakeup && this.conversationHistory.rememberTurnStart(localIds[0])) {
+                    this.publishConversationHistoryMetadata();
+                }
             },
             steers: [],
             steersTaken: 0,
@@ -1549,6 +1637,13 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
             }
             turn.answerMain();
             if (this.turn === turn) this.turn = null;
+            if (endedCleanly && this.currentTurnLastMessageId) {
+                if (this.conversationHistory.recordCompletedTurnMessageId(this.currentTurnLastMessageId)) {
+                    this.publishConversationHistoryMetadata();
+                }
+            }
+            this.currentTurnLastMessageId = null;
+            this.conversationHistory.setBusy(false);
             session.client.updateAgentState((state) => ({ ...state, steeringActive: false }));
             this.turnPermissionMode = undefined;
             // agy's usage adds up every model call of a request, so it is not a

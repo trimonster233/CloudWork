@@ -76,3 +76,9 @@ export const PI_CONVERSATION_HISTORY_INITIAL: ConversationHistoryCapabilityState
     forkAtMessage: 'unknown',
     rewindToMessage: 'unknown'
 }
+
+export const AGY_CONVERSATION_HISTORY_INITIAL: ConversationHistoryCapabilityStates = {
+    forkCurrent: 'unknown',
+    forkAtMessage: 'unknown',
+    rewindToMessage: 'unsupported'
+}

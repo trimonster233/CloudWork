@@ -381,8 +381,11 @@ export const MetadataSchema = z.object({
     // still awaits its one-time capture.
     codexLegacyTurns: z.record(z.string(), z.array(z.string().min(1))).optional(),
     // Pi localId → append-only session entry id mapping. Pi entry ids are the
-    // only stable native boundary accepted by its fork API.
+    // only stable native boundary accepted by its fork API. Also reused by
+    // Antigravity ACP to map user prompt localId → prior turn's ACP messageId.
     conversationHistoryEntryIds: z.record(z.string(), z.string().min(1)).optional(),
+    // Antigravity last completed turn ACP messageId (durable across relaunch/fork).
+    agyLastTurnMessageId: z.string().min(1).optional(),
     // Durable re-arm record for Claude's native rewind (--resume-session-at,
     // v2.1.223+). Presence means the native branch is still pending: the hub
     // already truncated at rewind-RPC success, and the CLI derives the
